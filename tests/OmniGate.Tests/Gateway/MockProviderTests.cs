@@ -6,15 +6,15 @@ using OmniGate.Domain.Enums;
 
 namespace OmniGate.Tests.Gateway;
 
-[Collection(PostgresCollection.Name)]
-public class MockProviderTests(PostgresFixture postgres)
+[Collection(GatewayCollection.Name)]
+public class MockProviderTests(GatewayFixture fixture)
 {
     private const string Chat = """{"model":"test-model","messages":[{"role":"user","content":"hello there"}]}""";
 
     [Fact]
     public async Task Completion_has_the_openai_shape_and_is_deterministic()
     {
-        await using var gateway = await GatewayHost.StartAsync(postgres, ProviderType.Mock);
+        await using var gateway = await GatewayHost.StartAsync(fixture, ProviderType.Mock);
         var client = await gateway.CreateClientAsync();
 
         using var response = await client.PostChatAsync(Chat);
@@ -39,7 +39,7 @@ public class MockProviderTests(PostgresFixture postgres)
     [Fact]
     public async Task Content_parts_are_understood()
     {
-        await using var gateway = await GatewayHost.StartAsync(postgres, ProviderType.Mock);
+        await using var gateway = await GatewayHost.StartAsync(fixture, ProviderType.Mock);
         var client = await gateway.CreateClientAsync();
 
         using var response = await client.PostChatAsync(
@@ -54,7 +54,7 @@ public class MockProviderTests(PostgresFixture postgres)
     [Fact]
     public async Task Stream_yields_sse_chunks_that_add_up_to_the_completion()
     {
-        await using var gateway = await GatewayHost.StartAsync(postgres, ProviderType.Mock);
+        await using var gateway = await GatewayHost.StartAsync(fixture, ProviderType.Mock);
         var client = await gateway.CreateClientAsync();
 
         using var response = await client.PostChatAsync(
@@ -84,7 +84,7 @@ public class MockProviderTests(PostgresFixture postgres)
     [InlineData("503", "", 400, null)] // unsupported fault
     public async Task Fault_header_simulates_a_failure(string fault, string extraJson, int status, string? retryAfter)
     {
-        await using var gateway = await GatewayHost.StartAsync(postgres, ProviderType.Mock);
+        await using var gateway = await GatewayHost.StartAsync(fixture, ProviderType.Mock);
         var client = await gateway.CreateClientAsync();
 
         using var response = await client.PostChatAsync(Chat.Replace("}]}", "}]" + extraJson + "}"), fault);
@@ -98,7 +98,7 @@ public class MockProviderTests(PostgresFixture postgres)
     [InlineData("pool-500", 500)]
     public async Task Key_name_simulates_a_failure(string keyName, int status)
     {
-        await using var gateway = await GatewayHost.StartAsync(postgres, ProviderType.Mock, keyName);
+        await using var gateway = await GatewayHost.StartAsync(fixture, ProviderType.Mock, keyName);
         var client = await gateway.CreateClientAsync();
 
         using var response = await client.PostChatAsync(Chat);
@@ -119,7 +119,7 @@ public class MockProviderTests(PostgresFixture postgres)
     [InlineData("""{"model":"test-model","messages":[{"role":"user","content":"\ud83d"}]}""")]
     public async Task Invalid_request_is_rejected(string json)
     {
-        await using var gateway = await GatewayHost.StartAsync(postgres, ProviderType.Mock);
+        await using var gateway = await GatewayHost.StartAsync(fixture, ProviderType.Mock);
         var client = await gateway.CreateClientAsync();
 
         using var response = await client.PostChatAsync(json);
@@ -130,7 +130,7 @@ public class MockProviderTests(PostgresFixture postgres)
     [Fact]
     public async Task Models_lists_only_what_can_be_served()
     {
-        await using var gateway = await GatewayHost.StartAsync(postgres, ProviderType.Mock);
+        await using var gateway = await GatewayHost.StartAsync(fixture, ProviderType.Mock);
         var disabledKey = gateway.NewProviderKey(ProviderType.Gemini, "off");
         disabledKey.IsEnabled = false;
         await gateway.SaveAsync(

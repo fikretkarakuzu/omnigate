@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using OmniGate.Application.Errors;
@@ -21,6 +22,10 @@ public sealed class ChatCompletionRequest
 
     public string Model { get; }
     public bool IsStreaming { get; }
+
+    /// <summary>Whether the client asked for the most likely answer, which makes repeats interchangeable.</summary>
+    public bool IsDeterministic =>
+        _body["temperature"] is JsonValue value && value.TryGetValue<double>(out var temperature) && temperature == 0;
 
     /// <exception cref="GatewayException">The body is not a valid chat completion request.</exception>
     public static async Task<ChatCompletionRequest> ParseAsync(Stream json, CancellationToken cancellationToken)
@@ -63,9 +68,25 @@ public sealed class ChatCompletionRequest
     public byte[] ToUpstreamBody(string upstreamModel)
     {
         _body["model"] = upstreamModel;
+        return Serialize(_body);
+    }
+
+    /// <summary>
+    /// SHA-256 over the model, the messages and every other parameter. The others count because options such as
+    /// <c>tools</c>, <c>response_format</c> or <c>max_tokens</c> change the answer to the same messages.
+    /// </summary>
+    public string ComputeCacheKey()
+    {
+        // Sorted, because clients may send the same properties in a different order.
+        var sorted = new SortedDictionary<string, JsonNode?>(_body, StringComparer.Ordinal) { ["model"] = Model };
+        return Convert.ToHexString(SHA256.HashData(Serialize(sorted))).ToLowerInvariant();
+    }
+
+    private static byte[] Serialize<T>(T body)
+    {
         try
         {
-            return JsonSerializer.SerializeToUtf8Bytes(_body);
+            return JsonSerializer.SerializeToUtf8Bytes(body);
         }
         catch (Exception ex) when (IsMalformedJson(ex))
         {

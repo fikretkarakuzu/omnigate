@@ -1,43 +1,69 @@
+using System.Buffers;
+using System.Runtime.CompilerServices;
+using Microsoft.Extensions.Options;
+using OmniGate.Application.Caching;
 using OmniGate.Application.Errors;
 using OmniGate.Application.Providers;
 using OmniGate.Application.Routing;
-using OmniGate.Domain.Interfaces;
 
 namespace OmniGate.Application.Chat;
 
-/// <summary>Resolves the requested model to a provider key and forwards the request to it.</summary>
+/// <summary>Answers chat completions from the prompt cache when allowed, otherwise from a provider.</summary>
 public sealed class ChatCompletionService(
-    IGatewayStore store,
-    ISecretProtector secrets,
-    IEnumerable<ILlmProviderAdapter> adapters)
+    IPromptCache cache,
+    ProviderRouter router,
+    IOptions<PromptCacheOptions> cacheOptions)
 {
+    /// <param name="cacheRequested">Allows caching even though the request is not deterministic.</param>
     /// <exception cref="GatewayException">No provider can serve the model.</exception>
-    public async Task<ProviderResponse> SendAsync(
+    public async Task<ChatCompletionResult> SendAsync(
         ChatCompletionRequest request,
+        bool cacheRequested,
         string? mockFault,
         CancellationToken cancellationToken)
     {
-        var routes = await store.FindRoutesAsync(request.Model, cancellationToken);
-        if (routes.Count == 0)
+        if (request.IsStreaming || !(request.IsDeterministic || cacheRequested))
         {
-            throw new GatewayException(await store.IsModelConfiguredAsync(request.Model, cancellationToken)
-                ? new GatewayError(503, "server_error", "no_provider_available",
-                    $"No provider is currently available for model '{request.Model}'.")
-                : new GatewayError(404, "invalid_request_error", "model_not_found",
-                    $"The model '{request.Model}' does not exist."));
+            return new(await router.SendAsync(request, mockFault, cancellationToken), CacheStatus.NotUsed);
         }
 
-        // Only the best route is used for now; rotation and failover across the rest arrive in Phase 3.
-        var route = routes[0];
-        var adapter = adapters.First(a => a.Supports(route.Provider));
-        return await adapter.SendAsync(
-            new ProviderRequest(
-                route.Provider,
-                route.ProviderKeyName,
-                secrets.Decrypt(route.EncryptedApiKey),
-                route.BaseUrl,
-                request.ToUpstreamBody(route.UpstreamModel),
-                mockFault),
-            cancellationToken);
+        var key = request.ComputeCacheKey();
+        if (await cache.GetAsync(key, cancellationToken) is { } cached)
+        {
+            return new(ProviderResponse.FromBytes(200, cached), CacheStatus.Hit);
+        }
+
+        var response = await router.SendAsync(request, mockFault, cancellationToken);
+        var isCacheable = response.StatusCode == 200
+            && response.ContentType.StartsWith("application/json", StringComparison.OrdinalIgnoreCase);
+        return new(isCacheable ? StoreWhenComplete(key, response) : response, CacheStatus.Miss);
+    }
+
+    private ProviderResponse StoreWhenComplete(string key, ProviderResponse response) =>
+        new(response.StatusCode, response.ContentType, CopyToCacheAsync(key, response.Body), response.RetryAfter, owner: response);
+
+    /// <summary>Relays the body and stores a copy once all of it has arrived. A broken body throws and is not stored.</summary>
+    private async IAsyncEnumerable<ReadOnlyMemory<byte>> CopyToCacheAsync(
+        string key,
+        IAsyncEnumerable<ReadOnlyMemory<byte>> body,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var copy = new ArrayBufferWriter<byte>();
+        var fits = true;
+        await foreach (var chunk in body.WithCancellation(cancellationToken))
+        {
+            fits = fits && copy.WrittenCount + chunk.Length <= cacheOptions.Value.MaxResponseBytes;
+            if (fits)
+            {
+                copy.Write(chunk.Span);
+            }
+
+            yield return chunk;
+        }
+
+        if (fits && copy.WrittenCount > 0)
+        {
+            await cache.SetAsync(key, copy.WrittenSpan.ToArray());
+        }
     }
 }

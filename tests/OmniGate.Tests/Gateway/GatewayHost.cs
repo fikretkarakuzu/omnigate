@@ -9,7 +9,7 @@ using OmniGate.Domain.Interfaces;
 
 namespace OmniGate.Tests.Gateway;
 
-/// <summary>The real API running on its own PostgreSQL database.</summary>
+/// <summary>The real API running on its own PostgreSQL database and a freshly emptied Redis.</summary>
 public sealed class GatewayHost : IAsyncDisposable
 {
     public const string Model = "test-model";
@@ -17,29 +17,41 @@ public sealed class GatewayHost : IAsyncDisposable
     private readonly string _connectionString;
     private readonly WebApplicationFactory<Program> _factory;
 
-    private GatewayHost(string connectionString)
+    private GatewayHost(string connectionString, string redis, (string Key, string Value)[] settings)
     {
         _connectionString = connectionString;
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host =>
         {
             host.UseSetting("ConnectionStrings:Postgres", connectionString);
+            host.UseSetting("ConnectionStrings:Redis", redis);
             host.UseSetting("Encryption:MasterKey", Convert.ToBase64String(new byte[32]));
             host.UseEnvironment("Testing");
+            foreach (var (key, value) in settings)
+            {
+                host.UseSetting(key, value);
+            }
         });
     }
 
-    public static async Task<GatewayHost> StartAsync(PostgresFixture postgres) =>
-        new(await postgres.CreateDatabaseAsync());
+    public IServiceProvider Services => _factory.Services;
+
+    /// <param name="settings">Configuration overrides.</param>
+    public static async Task<GatewayHost> StartAsync(GatewayFixture fixture, params (string Key, string Value)[] settings)
+    {
+        await fixture.Redis.FlushAsync();
+        return new(await fixture.Postgres.CreateDatabaseAsync(), fixture.Redis.ConnectionString, settings);
+    }
 
     /// <summary>A gateway where <see cref="Model"/> is served by a single provider key.</summary>
     public static async Task<GatewayHost> StartAsync(
-        PostgresFixture postgres,
+        GatewayFixture fixture,
         ProviderType provider,
         string keyName = "primary",
         string? baseUrl = null,
-        string? upstreamModel = null)
+        string? upstreamModel = null,
+        params (string Key, string Value)[] settings)
     {
-        var host = await StartAsync(postgres);
+        var host = await StartAsync(fixture, settings);
         await host.SaveAsync(
             host.NewProviderKey(provider, keyName, baseUrl),
             new RoutingRule { Model = Model, Provider = provider, UpstreamModel = upstreamModel });
@@ -51,7 +63,7 @@ public sealed class GatewayHost : IAsyncDisposable
         Name = name,
         Provider = provider,
         BaseUrl = baseUrl,
-        EncryptedApiKey = _factory.Services.GetRequiredService<ISecretProtector>().Encrypt($"secret-of-{name}"),
+        EncryptedApiKey = Services.GetRequiredService<ISecretProtector>().Encrypt($"secret-of-{name}"),
     };
 
     public async Task SaveAsync(params object[] entities)
@@ -62,9 +74,10 @@ public sealed class GatewayHost : IAsyncDisposable
     }
 
     /// <summary>Stores a client key and returns its plaintext.</summary>
-    public async Task<string> IssueClientKeyAsync(bool isActive = true, DateTimeOffset? expiresAt = null)
+    public async Task<string> IssueClientKeyAsync(
+        bool isActive = true, DateTimeOffset? expiresAt = null, int requestsPerMinute = 60)
     {
-        var key = _factory.Services.GetRequiredService<IClientKeyService>().Generate();
+        var key = Services.GetRequiredService<IClientKeyService>().Generate();
         await SaveAsync(new ClientApiKey
         {
             Name = "test",
@@ -72,16 +85,18 @@ public sealed class GatewayHost : IAsyncDisposable
             KeyPrefix = key.Prefix,
             IsActive = isActive,
             ExpiresAt = expiresAt,
+            RequestsPerMinute = requestsPerMinute,
         });
         return key.PlaintextKey;
     }
 
     public HttpClient CreateAnonymousClient() => _factory.CreateClient();
 
-    public async Task<HttpClient> CreateClientAsync()
+    public async Task<HttpClient> CreateClientAsync(int requestsPerMinute = 60)
     {
         var client = CreateAnonymousClient();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await IssueClientKeyAsync());
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", await IssueClientKeyAsync(requestsPerMinute: requestsPerMinute));
         return client;
     }
 
@@ -95,6 +110,7 @@ internal static class ChatClientExtensions
         this HttpClient client,
         string json,
         string? mockFault = null,
+        bool cache = false,
         CancellationToken cancellationToken = default)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/v1/chat/completions")
@@ -104,6 +120,11 @@ internal static class ChatClientExtensions
         if (mockFault is not null)
         {
             request.Headers.Add("X-OmniGate-Mock-Fault", mockFault);
+        }
+
+        if (cache)
+        {
+            request.Headers.Add("X-OmniGate-Cache", "true");
         }
 
         return client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);

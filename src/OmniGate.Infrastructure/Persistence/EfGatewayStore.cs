@@ -16,7 +16,8 @@ public sealed class EfGatewayStore(OmniGateDbContext db) : IGatewayStore
             where rule.Model == model && rule.IsEnabled && key.IsEnabled
             orderby rule.Priority, key.CreatedAt, key.Id
             select new ProviderRoute(
-                key.Id, key.Name, key.Provider, key.EncryptedApiKey, key.BaseUrl, rule.UpstreamModel ?? rule.Model))
+                key.Id, key.Name, key.Provider, key.EncryptedApiKey, key.BaseUrl, rule.UpstreamModel ?? rule.Model,
+                rule.Priority, key.Weight))
             .ToListAsync(cancellationToken);
 
     public Task<bool> IsModelConfiguredAsync(string model, CancellationToken cancellationToken) =>

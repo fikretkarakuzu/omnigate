@@ -26,6 +26,8 @@ public sealed record ProviderRoute(
     ProviderType Provider,
     string EncryptedApiKey,
     string? BaseUrl,
-    string UpstreamModel);
+    string UpstreamModel,
+    int Priority,
+    int Weight);
 
 public sealed record AvailableModel(string Id, DateTimeOffset CreatedAt);

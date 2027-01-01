@@ -23,11 +23,16 @@ public sealed class GatewayErrorMiddleware(RequestDelegate next, ILogger<Gateway
         }
     }
 
-    public static async Task WriteAsync(HttpContext context, GatewayError error)
+    public static async Task WriteAsync(HttpContext context, GatewayError error, string? retryAfter = null)
     {
         context.Response.Clear();
         context.Response.StatusCode = error.StatusCode;
         context.Response.ContentType = "application/json";
+        if (retryAfter is not null)
+        {
+            context.Response.Headers.RetryAfter = retryAfter;
+        }
+
         await context.Response.Body.WriteAsync(error.ToJsonUtf8(), context.RequestAborted);
     }
 

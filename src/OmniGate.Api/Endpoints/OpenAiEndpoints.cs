@@ -10,6 +10,12 @@ public static class OpenAiEndpoints
     /// <summary>Makes the mock provider simulate a 429 or 500. Other providers ignore it.</summary>
     public const string MockFaultHeader = "X-OmniGate-Mock-Fault";
 
+    /// <summary>
+    /// On a request, <c>true</c> allows caching at any temperature. On a response, <c>HIT</c> or <c>MISS</c>;
+    /// absent when the request was not eligible for caching.
+    /// </summary>
+    public const string CacheHeader = "X-OmniGate-Cache";
+
     public static void MapOpenAiEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapPost("/v1/chat/completions", CompleteChatAsync);
@@ -21,8 +27,15 @@ public static class OpenAiEndpoints
         var cancellationToken = context.RequestAborted;
         var request = await ChatCompletionRequest.ParseAsync(context.Request.Body, cancellationToken);
         var mockFault = context.Request.Headers[MockFaultHeader].FirstOrDefault();
+        var cacheRequested = bool.TryParse(context.Request.Headers[CacheHeader], out var requested) && requested;
 
-        using var upstream = await chat.SendAsync(request, mockFault, cancellationToken);
+        var result = await chat.SendAsync(request, cacheRequested, mockFault, cancellationToken);
+        using var upstream = result.Response;
+        if (result.Cache != CacheStatus.NotUsed)
+        {
+            context.Response.Headers[CacheHeader] = result.Cache == CacheStatus.Hit ? "HIT" : "MISS";
+        }
+
         await WriteAsync(context.Response, upstream, cancellationToken);
     }
 

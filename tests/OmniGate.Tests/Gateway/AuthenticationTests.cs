@@ -4,8 +4,8 @@ using System.Text.Json;
 
 namespace OmniGate.Tests.Gateway;
 
-[Collection(PostgresCollection.Name)]
-public class AuthenticationTests(PostgresFixture postgres)
+[Collection(GatewayCollection.Name)]
+public class AuthenticationTests(GatewayFixture fixture)
 {
     [Theory]
     [InlineData(null)]
@@ -14,7 +14,7 @@ public class AuthenticationTests(PostgresFixture postgres)
     [InlineData("Bearer og-unknown")]
     public async Task Missing_or_unknown_credentials_are_rejected(string? authorization)
     {
-        await using var gateway = await GatewayHost.StartAsync(postgres);
+        await using var gateway = await GatewayHost.StartAsync(fixture);
         var client = gateway.CreateAnonymousClient();
         if (authorization is not null)
         {
@@ -31,7 +31,7 @@ public class AuthenticationTests(PostgresFixture postgres)
     [Fact]
     public async Task Disabled_and_expired_keys_are_rejected()
     {
-        await using var gateway = await GatewayHost.StartAsync(postgres);
+        await using var gateway = await GatewayHost.StartAsync(fixture);
 
         foreach (var key in new[]
         {
@@ -49,7 +49,7 @@ public class AuthenticationTests(PostgresFixture postgres)
     [Fact]
     public async Task Valid_key_is_accepted()
     {
-        await using var gateway = await GatewayHost.StartAsync(postgres);
+        await using var gateway = await GatewayHost.StartAsync(fixture);
         var client = gateway.CreateAnonymousClient();
         client.DefaultRequestHeaders.Authorization =
             new("bearer", await gateway.IssueClientKeyAsync(expiresAt: DateTimeOffset.UtcNow.AddMinutes(5)));
