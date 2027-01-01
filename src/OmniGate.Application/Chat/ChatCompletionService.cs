@@ -5,6 +5,7 @@ using OmniGate.Application.Caching;
 using OmniGate.Application.Errors;
 using OmniGate.Application.Providers;
 using OmniGate.Application.Routing;
+using OmniGate.Application.Telemetry;
 
 namespace OmniGate.Application.Chat;
 
@@ -12,6 +13,7 @@ namespace OmniGate.Application.Chat;
 public sealed class ChatCompletionService(
     IPromptCache cache,
     ProviderRouter router,
+    RequestTrace trace,
     IOptions<PromptCacheOptions> cacheOptions)
 {
     /// <param name="cacheRequested">Allows caching even though the request is not deterministic.</param>
@@ -22,6 +24,8 @@ public sealed class ChatCompletionService(
         string? mockFault,
         CancellationToken cancellationToken)
     {
+        trace.Model = request.Model;
+        trace.IsStreaming = request.IsStreaming;
         if (request.IsStreaming || !(request.IsDeterministic || cacheRequested))
         {
             return new(await router.SendAsync(request, mockFault, cancellationToken), CacheStatus.NotUsed);
@@ -30,6 +34,7 @@ public sealed class ChatCompletionService(
         var key = request.ComputeCacheKey();
         if (await cache.GetAsync(key, cancellationToken) is { } cached)
         {
+            trace.IsCacheHit = true;
             return new(ProviderResponse.FromBytes(200, cached), CacheStatus.Hit);
         }
 

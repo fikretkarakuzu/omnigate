@@ -1,12 +1,16 @@
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using OmniGate.Application.Caching;
 using OmniGate.Application.Chat;
 using OmniGate.Application.Providers;
 using OmniGate.Application.RateLimiting;
 using OmniGate.Application.Routing;
+using OmniGate.Application.Telemetry;
 using OmniGate.Domain.Interfaces;
+using OmniGate.Infrastructure.Messaging;
 using OmniGate.Infrastructure.Persistence;
 using OmniGate.Infrastructure.Providers;
 using OmniGate.Infrastructure.Redis;
@@ -57,6 +61,34 @@ public static class DependencyInjection
         return services;
     }
 
+    /// <summary>Publishes a <see cref="RequestCompletedEvent"/> for every request given to <see cref="IRequestTelemetry"/>.</summary>
+    public static IServiceCollection AddOmniGateTelemetryPublisher(this IServiceCollection services)
+    {
+        services.AddMassTransit(bus =>
+        {
+            bus.DisableUsageTelemetry();
+            bus.ConfigureHealthCheckOptions(health =>
+            {
+                health.Name = "rabbitmq";
+                // The gateway keeps serving without RabbitMQ, so an outage must not take it out of load balancing.
+                health.MinimalFailureStatus = HealthStatus.Degraded;
+            });
+            bus.UsingRabbitMq((context, rabbit) =>
+            {
+                rabbit.UseOmniGateTopology(context);
+                // Declared here too, so that events are kept even if no worker has ever connected.
+                rabbit.Publish<RequestCompletedEvent>(message => message.BindQueue(
+                    RabbitMqTopology.RequestCompleted, RabbitMqTopology.RequestCompleted));
+            });
+        });
+
+        // Registered after the bus: services stop in reverse order, and the publisher needs the bus to drain.
+        services.AddSingleton<RequestTelemetryPublisher>();
+        services.AddSingleton<IRequestTelemetry>(provider => provider.GetRequiredService<RequestTelemetryPublisher>());
+        services.AddHostedService(provider => provider.GetRequiredService<RequestTelemetryPublisher>());
+        return services;
+    }
+
     /// <summary>Chat completion proxying. Requires persistence, Redis and security to be registered as well.</summary>
     public static IServiceCollection AddOmniGateProxy(this IServiceCollection services)
     {
@@ -71,6 +103,7 @@ public static class DependencyInjection
                 o => o.IsValid(),
                 "Failover: MaxAttempts must be positive, Cooldown at least 1 second and MaxCooldown no shorter than Cooldown.")
             .ValidateOnStart();
+        services.AddScoped<RequestTrace>();
         services.AddScoped<ProviderRouter>();
         services.AddScoped<ChatCompletionService>();
         services.AddSingleton<ILlmProviderAdapter, MockProvider>();

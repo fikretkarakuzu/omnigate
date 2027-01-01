@@ -1,6 +1,8 @@
+using OmniGate.Api.Middleware;
 using OmniGate.Application.Chat;
 using OmniGate.Application.Providers;
 using OmniGate.Application.Routing;
+using OmniGate.Application.Telemetry;
 
 namespace OmniGate.Api.Endpoints;
 
@@ -18,11 +20,11 @@ public static class OpenAiEndpoints
 
     public static void MapOpenAiEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/v1/chat/completions", CompleteChatAsync);
+        app.MapPost("/v1/chat/completions", CompleteChatAsync).WithMetadata(new RecordsTelemetry());
         app.MapGet("/v1/models", ListModelsAsync);
     }
 
-    private static async Task CompleteChatAsync(HttpContext context, ChatCompletionService chat)
+    private static async Task CompleteChatAsync(HttpContext context, ChatCompletionService chat, RequestTrace trace)
     {
         var cancellationToken = context.RequestAborted;
         var request = await ChatCompletionRequest.ParseAsync(context.Request.Body, cancellationToken);
@@ -36,10 +38,20 @@ public static class OpenAiEndpoints
             context.Response.Headers[CacheHeader] = result.Cache == CacheStatus.Hit ? "HIT" : "MISS";
         }
 
-        await WriteAsync(context.Response, upstream, cancellationToken);
+        // A cached answer reports the usage of the original call, which was already recorded.
+        var inspector = result.Cache == CacheStatus.Hit ? null : new ResponseInspector(trace, IsEventStream(upstream));
+        await WriteAsync(context.Response, upstream, inspector, cancellationToken);
+
+        // End the response first, so the client does not wait for the telemetry to be read out of it.
+        await context.Response.CompleteAsync();
+        inspector?.Complete();
     }
 
-    private static async Task WriteAsync(HttpResponse response, ProviderResponse upstream, CancellationToken cancellationToken)
+    private static bool IsEventStream(ProviderResponse response) =>
+        response.ContentType.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase);
+
+    private static async Task WriteAsync(
+        HttpResponse response, ProviderResponse upstream, ResponseInspector? inspector, CancellationToken cancellationToken)
     {
         response.StatusCode = upstream.StatusCode;
         response.ContentType = upstream.ContentType;
@@ -48,7 +60,7 @@ public static class OpenAiEndpoints
             response.Headers.RetryAfter = upstream.RetryAfter;
         }
 
-        var isEventStream = upstream.ContentType.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase);
+        var isEventStream = IsEventStream(upstream);
         if (isEventStream)
         {
             response.Headers.CacheControl = "no-cache";
@@ -62,6 +74,8 @@ public static class OpenAiEndpoints
             {
                 await response.Body.FlushAsync(cancellationToken);
             }
+
+            inspector?.Append(chunk.Span);
         }
     }
 

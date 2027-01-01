@@ -1,8 +1,3 @@
-using OmniGate.Infrastructure;
+using OmniGate.Worker;
 
-var builder = Host.CreateApplicationBuilder(args);
-
-builder.Services.AddOmniGatePersistence();
-
-var host = builder.Build();
-host.Run();
+WorkerHost.Build(args).Run();

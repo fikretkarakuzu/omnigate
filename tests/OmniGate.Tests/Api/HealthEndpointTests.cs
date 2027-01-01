@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -10,35 +11,48 @@ public class HealthEndpointTests(GatewayFixture fixture)
 {
     private const string UnreachablePostgres = "Host=127.0.0.1;Port=1;Database=x;Username=x;Password=x;Timeout=2";
     private const string UnreachableRedis = "127.0.0.1:1,connectTimeout=500";
+    private const string UnreachableRabbitMq = "amqp://127.0.0.1:1";
 
     [Fact]
-    public async Task Healthy_when_every_dependency_is_reachable() =>
-        Assert.Equal(
-            (HttpStatusCode.OK, "Healthy"),
-            await GetHealthAsync(fixture.Postgres.ConnectionString, fixture.Redis.ConnectionString));
+    public Task Healthy_when_every_dependency_is_reachable() => AssertHealthAsync(HttpStatusCode.OK, "Healthy");
 
     [Fact]
-    public async Task Unavailable_when_postgres_is_down() =>
-        Assert.Equal(
-            (HttpStatusCode.ServiceUnavailable, "Unhealthy"),
-            await GetHealthAsync(UnreachablePostgres, fixture.Redis.ConnectionString));
+    public Task Unavailable_when_postgres_is_down() =>
+        AssertHealthAsync(HttpStatusCode.ServiceUnavailable, "Unhealthy", postgres: UnreachablePostgres);
 
     [Fact]
-    public async Task Degraded_but_in_service_when_redis_is_down() =>
-        Assert.Equal(
-            (HttpStatusCode.OK, "Degraded"),
-            await GetHealthAsync(fixture.Postgres.ConnectionString, UnreachableRedis));
+    public Task Degraded_but_in_service_when_redis_is_down() =>
+        AssertHealthAsync(HttpStatusCode.OK, "Degraded", redis: UnreachableRedis);
 
-    private static async Task<(HttpStatusCode Status, string Body)> GetHealthAsync(string postgres, string redis)
+    [Fact]
+    public Task Degraded_but_in_service_when_rabbitmq_is_down() =>
+        AssertHealthAsync(HttpStatusCode.OK, "Degraded", rabbitMq: UnreachableRabbitMq);
+
+    private async Task AssertHealthAsync(
+        HttpStatusCode status, string body, string? postgres = null, string? redis = null, string? rabbitMq = null)
     {
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host =>
         {
-            host.UseSetting("ConnectionStrings:Postgres", postgres);
-            host.UseSetting("ConnectionStrings:Redis", redis);
+            host.UseSetting("ConnectionStrings:Postgres", postgres ?? fixture.Postgres.ConnectionString);
+            host.UseSetting("ConnectionStrings:Redis", redis ?? fixture.Redis.ConnectionString);
+            host.UseSetting("ConnectionStrings:RabbitMq", rabbitMq ?? fixture.RabbitMq.ConnectionString);
             host.UseSetting("Encryption:MasterKey", Convert.ToBase64String(new byte[32]));
+            host.UseSetting("Admin:ApiKey", new string('a', 32));
             host.UseEnvironment("Testing");
         });
-        using var response = await factory.CreateClient().GetAsync("/health");
-        return (response.StatusCode, await response.Content.ReadAsStringAsync());
+        var client = factory.CreateClient();
+
+        // The RabbitMQ connection is opened in the background, so a healthy gateway starts out as degraded.
+        (HttpStatusCode, string) health;
+        var elapsed = Stopwatch.StartNew();
+        do
+        {
+            await Task.Delay(100);
+            using var response = await client.GetAsync("/health");
+            health = (response.StatusCode, await response.Content.ReadAsStringAsync());
+        }
+        while (health != (status, body) && elapsed.Elapsed < TimeSpan.FromSeconds(20));
+
+        Assert.Equal((status, body), health);
     }
 }

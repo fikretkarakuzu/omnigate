@@ -5,10 +5,13 @@ public sealed class GatewayFixture : IAsyncLifetime
 {
     public PostgresFixture Postgres { get; } = new();
     public RedisFixture Redis { get; } = new();
+    public RabbitMqFixture RabbitMq { get; } = new();
 
-    public Task InitializeAsync() => Task.WhenAll(Postgres.InitializeAsync(), Redis.InitializeAsync());
+    public Task InitializeAsync() =>
+        Task.WhenAll(Postgres.InitializeAsync(), Redis.InitializeAsync(), RabbitMq.InitializeAsync());
 
-    public Task DisposeAsync() => Task.WhenAll(Postgres.DisposeAsync(), Redis.DisposeAsync());
+    public Task DisposeAsync() =>
+        Task.WhenAll(Postgres.DisposeAsync(), Redis.DisposeAsync(), RabbitMq.DisposeAsync());
 }
 
 [CollectionDefinition(Name)]

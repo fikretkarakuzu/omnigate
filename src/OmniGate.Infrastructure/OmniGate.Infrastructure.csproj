@@ -5,6 +5,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Stay on 8.x (Apache 2.0): MassTransit 9 needs a commercial license. -->
+    <PackageReference Include="MassTransit.RabbitMQ" Version="8.5.13" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="8.0.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="8.0.34" />

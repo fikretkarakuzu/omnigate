@@ -8,16 +8,35 @@ namespace OmniGate.Domain.Entities;
 /// </summary>
 public class RequestLog
 {
+    public const int MaxModelLength = 128;
+    public const int MaxErrorMessageLength = 1024;
+
+    /// <summary>Status recorded when the client disconnected before it had the complete response.</summary>
+    public const int ClientClosedRequest = 499;
+
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid ClientApiKeyId { get; set; }
 
-    /// <summary>Null when no upstream was called, e.g. a cache hit or a rate-limited request.</summary>
+    /// <summary>
+    /// The last provider key tried. Null when no upstream was called, e.g. a cache hit or a rate-limited request.
+    /// </summary>
     public Guid? ProviderKeyId { get; set; }
     public ProviderType? Provider { get; set; }
 
-    public required string Model { get; set; }
+    /// <summary>Null when the request was rejected before its body was read.</summary>
+    public string? Model { get; set; }
+
+    /// <summary>
+    /// Status sent to the client, or the actual outcome if the response broke off after the status was sent.
+    /// </summary>
     public int StatusCode { get; set; }
+
     public int LatencyMs { get; set; }
+
+    /// <summary>
+    /// Token counts are null when no upstream was called or it did not report them. Streams only report them if
+    /// the client sets <c>stream_options.include_usage</c>.
+    /// </summary>
     public int? PromptTokens { get; set; }
     public int? CompletionTokens { get; set; }
     public bool IsStreaming { get; set; }

@@ -1,11 +1,13 @@
 using OmniGate.Application.Errors;
+using OmniGate.Application.Telemetry;
+using OmniGate.Domain.Entities;
 
 namespace OmniGate.Api.Middleware;
 
 /// <summary>Turns exceptions into OpenAI-format errors so SDKs can parse every failure.</summary>
 public sealed class GatewayErrorMiddleware(RequestDelegate next, ILogger<GatewayErrorMiddleware> logger)
 {
-    public async Task InvokeAsync(HttpContext context)
+    public async Task InvokeAsync(HttpContext context, RequestTrace trace)
     {
         try
         {
@@ -14,17 +16,26 @@ public sealed class GatewayErrorMiddleware(RequestDelegate next, ILogger<Gateway
         catch (Exception) when (context.RequestAborted.IsCancellationRequested)
         {
             // The client is gone; there is nobody to answer.
+            trace.StatusCode = RequestLog.ClientClosedRequest;
         }
-        // Once a response has started its status is fixed. Letting the exception escape makes the server abort
-        // the connection, which tells the client the stream is incomplete.
         catch (Exception ex) when (!context.Response.HasStarted)
         {
             await WriteAsync(context, ToError(ex));
+        }
+        catch (Exception ex)
+        {
+            // The status is already sent. Letting the exception escape makes the server abort the connection,
+            // which tells the client the stream is incomplete.
+            var error = ToError(ex);
+            trace.StatusCode = error.StatusCode;
+            trace.ErrorMessage = error.Message;
+            throw;
         }
     }
 
     public static async Task WriteAsync(HttpContext context, GatewayError error, string? retryAfter = null)
     {
+        context.RequestServices.GetRequiredService<RequestTrace>().ErrorMessage = error.Message;
         context.Response.Clear();
         context.Response.StatusCode = error.StatusCode;
         context.Response.ContentType = "application/json";

@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using OmniGate.Domain.Entities;
 using OmniGate.Domain.Enums;
 using OmniGate.Domain.Interfaces;
+using OmniGate.Infrastructure.Persistence;
 
 namespace OmniGate.Tests.Gateway;
 
@@ -14,16 +15,19 @@ public sealed class GatewayHost : IAsyncDisposable
 {
     public const string Model = "test-model";
 
-    private readonly string _connectionString;
+    private const string AdminKey = "admin-key-for-tests-0123456789abcdef";
+
     private readonly WebApplicationFactory<Program> _factory;
 
-    private GatewayHost(string connectionString, string redis, (string Key, string Value)[] settings)
+    private GatewayHost(string postgres, GatewayFixture fixture, (string Key, string Value)[] settings)
     {
-        _connectionString = connectionString;
+        PostgresConnectionString = postgres;
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host =>
         {
-            host.UseSetting("ConnectionStrings:Postgres", connectionString);
-            host.UseSetting("ConnectionStrings:Redis", redis);
+            host.UseSetting("ConnectionStrings:Postgres", postgres);
+            host.UseSetting("ConnectionStrings:Redis", fixture.Redis.ConnectionString);
+            host.UseSetting("ConnectionStrings:RabbitMq", fixture.RabbitMq.ConnectionString);
+            host.UseSetting("Admin:ApiKey", AdminKey);
             host.UseSetting("Encryption:MasterKey", Convert.ToBase64String(new byte[32]));
             host.UseEnvironment("Testing");
             foreach (var (key, value) in settings)
@@ -33,13 +37,15 @@ public sealed class GatewayHost : IAsyncDisposable
         });
     }
 
+    public string PostgresConnectionString { get; }
+
     public IServiceProvider Services => _factory.Services;
 
     /// <param name="settings">Configuration overrides.</param>
     public static async Task<GatewayHost> StartAsync(GatewayFixture fixture, params (string Key, string Value)[] settings)
     {
         await fixture.Redis.FlushAsync();
-        return new(await fixture.Postgres.CreateDatabaseAsync(), fixture.Redis.ConnectionString, settings);
+        return new(await fixture.Postgres.CreateDatabaseAsync(), fixture, settings);
     }
 
     /// <summary>A gateway where <see cref="Model"/> is served by a single provider key.</summary>
@@ -66,9 +72,11 @@ public sealed class GatewayHost : IAsyncDisposable
         EncryptedApiKey = Services.GetRequiredService<ISecretProtector>().Encrypt($"secret-of-{name}"),
     };
 
+    public OmniGateDbContext CreateDbContext() => PostgresFixture.CreateContext(PostgresConnectionString);
+
     public async Task SaveAsync(params object[] entities)
     {
-        await using var db = PostgresFixture.CreateContext(_connectionString);
+        await using var db = CreateDbContext();
         db.AddRange(entities);
         await db.SaveChangesAsync();
     }
@@ -91,6 +99,13 @@ public sealed class GatewayHost : IAsyncDisposable
     }
 
     public HttpClient CreateAnonymousClient() => _factory.CreateClient();
+
+    public HttpClient CreateAdminClient()
+    {
+        var client = CreateAnonymousClient();
+        client.DefaultRequestHeaders.Add("X-Admin-Key", AdminKey);
+        return client;
+    }
 
     public async Task<HttpClient> CreateClientAsync(int requestsPerMinute = 60)
     {

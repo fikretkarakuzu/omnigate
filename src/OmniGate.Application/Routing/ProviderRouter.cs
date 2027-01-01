@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using OmniGate.Application.Chat;
 using OmniGate.Application.Errors;
 using OmniGate.Application.Providers;
+using OmniGate.Application.Telemetry;
 using OmniGate.Domain.Interfaces;
 
 namespace OmniGate.Application.Routing;
@@ -19,6 +20,7 @@ public sealed class ProviderRouter(
     ISecretProtector secrets,
     IEnumerable<ILlmProviderAdapter> adapters,
     IOptions<FailoverOptions> options,
+    RequestTrace trace,
     TimeProvider clock,
     ILogger<ProviderRouter> logger)
 {
@@ -50,6 +52,7 @@ public sealed class ProviderRouter(
                 failure?.Dispose();
                 failure = null;
 
+                trace.AddUpstreamAttempt(route);
                 var adapter = adapters.First(a => a.Supports(route.Provider));
                 var response = await adapter.SendAsync(
                     new ProviderRequest(
