@@ -1,8 +1,12 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using OmniGate.Application.Chat;
+using OmniGate.Application.Providers;
+using OmniGate.Application.Routing;
 using OmniGate.Domain.Interfaces;
 using OmniGate.Infrastructure.Persistence;
+using OmniGate.Infrastructure.Providers;
 using OmniGate.Infrastructure.Security;
 
 namespace OmniGate.Infrastructure;
@@ -26,6 +30,21 @@ public static class DependencyInjection
             .ValidateOnStart();
         services.AddSingleton<ISecretProtector, AesGcmSecretProtector>();
         services.AddSingleton<IClientKeyService, Sha256ClientKeyService>();
+        return services;
+    }
+
+    /// <summary>Chat completion proxying. Requires persistence and security to be registered as well.</summary>
+    public static IServiceCollection AddOmniGateProxy(this IServiceCollection services)
+    {
+        services.AddScoped<IGatewayStore, EfGatewayStore>();
+        services.AddScoped<ChatCompletionService>();
+        services.AddSingleton<ILlmProviderAdapter, MockProvider>();
+        services.AddHttpClient<ILlmProviderAdapter, OpenAiCompatibleAdapter>(http =>
+            {
+                // Covers the wait for response headers only; long non-streaming completions need minutes.
+                http.Timeout = TimeSpan.FromMinutes(5);
+            })
+            .RedactLoggedHeaders(["Authorization"]);
         return services;
     }
 }
