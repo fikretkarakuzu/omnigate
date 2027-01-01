@@ -234,5 +234,5 @@ npm ci --prefix dashboard
 npm run build --prefix dashboard
 ```
 
-CI runs the same checks on every push and pull request to `main`. Running the projects from source, all settings and the
-Admin API reference are described in [PROGRESS.md](PROGRESS.md).
+CI runs the same checks on every push and pull request to `main`. See [Development](docs/development.md) for running the
+projects from source, and [Operations](docs/operations.md) for all settings, the Admin API reference and troubleshooting.
