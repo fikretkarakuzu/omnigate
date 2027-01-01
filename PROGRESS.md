@@ -1,8 +1,10 @@
 # OmniGate — Progress Log
 
 ## Current Status
-- Next Phase: Phase 6
-- Completed Phases: Phase 1, Phase 2, Phase 3, Phase 4, Phase 5
+- Next Phase: none
+- Completed Phases: Phase 1, Phase 2, Phase 3, Phase 4, Phase 5, Phase 6
+
+ALL_DONE
 
 ## Environment
 - .NET SDK 10.0.203. All projects target `net10.0` (.NET 10 LTS; set in `Directory.Build.props`, warnings are errors). The containers use the `10.0-alpine` images.
@@ -107,6 +109,16 @@ Redis keys: `omnigate:ratelimit:{clientKeyId}`, `omnigate:cache:{sha256}`, `omni
 - **Secrets in Docker:** `OMNIGATE_ADMIN_KEY` and `OMNIGATE_MASTER_KEY`, see `.env.example`. The defaults equal `appsettings.Development.json`, so containers and `dotnet run` can share one database.
 - 150 tests pass: 18 unit, the rest against real PostgreSQL, Redis and RabbitMQ. The dashboard has no automated tests; it was checked by hand in a browser against the full stack started from empty volumes, as were both examples.
 
+## Phase 6 — Load Test, CI & README (done)
+- **Load test** (`loadtests/failover.js`, about a minute): chat, repeated prompts, a burst against a rate limit, and a pool in which 3 of 4 keys answer 429. It creates its own model and keys and deletes them at the end; only its request logs remain.
+- **Proof of failover:** a client cannot see one, so the script counts requests with more than one attempt in `/admin/logs`, and fails if there are none. With `Failover:MaxAttempts` set to 1 it fails, as it should.
+- **Service `k6`** in `docker-compose.yml` has the profile `loadtest`, so `docker compose up` does not start it. Usage reporting to Grafana is switched off.
+- **Results:** in the README. They are from a stack started from empty volumes, without other traffic. Medians vary by about 2 ms between runs.
+- **CI** (`.github/workflows/ci.yml`): .NET build with warnings as errors and all tests; dashboard type check and build. Checked with actionlint, and its .NET steps in a Linux container, but it has not run on GitHub yet.
+- **Screenshots:** the README shows `overview.png`, `keys-routing.png` and `request-logs.png` from `docs/images/`. They are still missing and appear as broken images until added.
+- **Test fix:** `Broken_and_abandoned_responses_are_not_logged_as_success` failed on Linux, because its upstream's abort overtook the first chunk. The upstream now waits until the client has the start of the response.
+- 150 tests pass, on Windows and on Linux.
+
 ## Commands
 Whole stack, then http://127.0.0.1:5081:
 ```
@@ -126,15 +138,12 @@ Checks:
 ```
 dotnet test > .tmp.log 2>&1
 npm run build --prefix dashboard
+docker compose run --rm k6
 ```
 
-## Handover Notes for Phase 6
-- `docker compose up` without service names now also starts API, Worker and dashboard. The API container takes port 5080, so stop it before `dotnet run`.
-- CI should use Node 24 like `dashboard/Dockerfile`, and needs Docker for Testcontainers.
-- For k6: `seed` issues a key with 60 requests per minute. Create one with a higher limit through `POST /admin/keys/client`, except to test the rate limit itself.
-- To show a failover, add a Mock key whose name ends in `-429` (rests 5 s) or `-500` (30 s) next to `mock-primary`.
-
 ## Standing Notes
+- `docker compose up` without service names also starts API, Worker and dashboard. The API container takes port 5080, so stop it before `dotnet run`.
+- `seed` issues a key with 60 requests per minute. Create one with a higher limit through `POST /admin/keys/client`.
 - `Encryption:MasterKey` is required at API startup. The key in `appsettings.Development.json` is for local use only; set `Encryption__MasterKey` elsewhere.
 - Migrations are not applied at API startup. In Docker the `migrate` service does it; otherwise run the command above.
 - The prompt cache is read before routing. After a rule is changed, disabled or deleted, cached answers for its model are still served until they expire (`PromptCache:Ttl`, 1 hour).

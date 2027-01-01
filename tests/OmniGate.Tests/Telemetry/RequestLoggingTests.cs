@@ -111,6 +111,7 @@ public class RequestLoggingTests(GatewayFixture fixture)
     public async Task Broken_and_abandoned_responses_are_not_logged_as_success()
     {
         var abort = true;
+        var received = new TaskCompletionSource();
         var started = new TaskCompletionSource();
         await using var upstream = await UpstreamServer.StartAsync(async context =>
         {
@@ -119,6 +120,8 @@ public class RequestLoggingTests(GatewayFixture fixture)
             await context.Response.Body.FlushAsync();
             if (abort)
             {
+                // Aborting right after the flush could overtake the chunk, and the response would never have begun.
+                await received.Task.WaitAsync(Timeout);
                 context.Abort();
                 return;
             }
@@ -133,7 +136,13 @@ public class RequestLoggingTests(GatewayFixture fixture)
         var client = await pipeline.Gateway.CreateClientAsync();
         var streaming = Chat.Replace("}]", "}],\"stream\":true");
 
-        await Record.ExceptionAsync(() => SendAsync(client, streaming));
+        using (var broken = await client.PostChatAsync(streaming))
+        {
+            Assert.Equal(HttpStatusCode.OK, broken.StatusCode);
+            received.SetResult();
+            await Assert.ThrowsAnyAsync<Exception>(() => broken.Content.ReadAsStringAsync());
+        }
+
         await pipeline.WaitForLogsAsync(1);
 
         abort = false;

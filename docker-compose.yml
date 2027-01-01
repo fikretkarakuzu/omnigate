@@ -72,6 +72,23 @@ services:
       rabbitmq:
         condition: service_healthy
 
+  # Load test. Not started by `up`; run it with: docker compose run --rm k6
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: [loadtest]
+    command: run --quiet /loadtests/failover.js
+    environment:
+      OMNIGATE_BASE_URL: http://api:8080
+      OMNIGATE_ADMIN_KEY: ${OMNIGATE_ADMIN_KEY:-dev-admin-key-for-local-use-only-0000}
+      K6_NO_USAGE_REPORT: "true"
+    volumes:
+      - ./loadtests:/loadtests:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      worker:
+        condition: service_started
+
   # Applies pending database migrations, then exits.
   migrate:
     <<: *api
