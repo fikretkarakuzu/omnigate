@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using OmniGate.Domain.Entities;
 using OmniGate.Domain.Enums;
 using OmniGate.Domain.Interfaces;
@@ -115,7 +116,14 @@ public sealed class GatewayHost : IAsyncDisposable
         return client;
     }
 
-    public ValueTask DisposeAsync() => _factory.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await _factory.DisposeAsync();
+        // Each host has its own database and therefore its own connection pool. Idle connections would outlive
+        // the test by minutes and, over a full run, use up the 100 connections the container allows.
+        await using var connection = new NpgsqlConnection(PostgresConnectionString);
+        NpgsqlConnection.ClearPool(connection);
+    }
 }
 
 internal static class ChatClientExtensions
