@@ -4,7 +4,7 @@
 OpenAI-compatible, drop-in LLM API Gateway & Smart Key Router built with C#/.NET, PostgreSQL, Redis, RabbitMQ, and a thin React Ops Dashboard.
 
 ## Tech Stack & Architecture
-- **Backend:** C# .NET (detect installed SDK via `dotnet --version`; target `net9.0` if available, else `net8.0`).
+- **Backend:** C# on .NET 10 LTS (`net10.0`, set once in `Directory.Build.props`).
 - **Solution Layout:**
   - `src/OmniGate.Domain` (entities, enums, domain interfaces)
   - `src/OmniGate.Application` (routing, caching, rate-limiting, DTOs, services)

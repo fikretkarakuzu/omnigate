@@ -1,5 +1,5 @@
 # Build context: the repository root.
-FROM mcr.microsoft.com/dotnet/sdk:8.0-alpine AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
 WORKDIR /repo
 # Project files first, so packages are only restored again when a project file changes.
 COPY Directory.Build.props ./
@@ -11,7 +11,7 @@ RUN dotnet restore src/OmniGate.Worker
 COPY src src
 RUN dotnet publish src/OmniGate.Worker --configuration Release --no-restore --output /app
 
-FROM mcr.microsoft.com/dotnet/runtime:8.0-alpine
+FROM mcr.microsoft.com/dotnet/runtime:10.0-alpine
 WORKDIR /app
 COPY --from=build /app .
 USER $APP_UID

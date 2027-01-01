@@ -5,9 +5,10 @@
 - Completed Phases: Phase 1, Phase 2, Phase 3, Phase 4, Phase 5
 
 ## Environment
-- .NET SDK 10.0.203. No .NET 9 runtime is installed, so all projects target `net8.0` (set in `Directory.Build.props`, warnings are errors).
-- Support for .NET 8 ended on 10 November 2026, so the `8.0` base images of the containers get no more security fixes. Moving to .NET 10 is open.
-- EF Core 8.0.34, Npgsql provider 8.0.11, `dotnet-ef` 8.0.28 (prints a harmless "older than runtime" notice).
+- .NET SDK 10.0.203. All projects target `net10.0` (.NET 10 LTS; set in `Directory.Build.props`, warnings are errors). The containers use the `10.0-alpine` images.
+- Packages were only raised where .NET 10 requires it: `Microsoft.AspNetCore.Mvc.Testing` is on 10.0.16, because the 8.x test server cannot serve JSON on .NET 10 (`PipeWriter.UnflushedBytes`).
+- EF Core 8.0.34, Npgsql provider 8.0.11, `dotnet-ef` 8.0.28 (prints a harmless "older than runtime" notice). They run on .NET 10, but support for EF Core 8 ended with .NET 8 on 10 November 2026. Moving to EF Core 10 is open.
+- With EF Core 8, do not call `Contains` on an array inside a LINQ query: C# 14 picks the span overload, which EF Core 8 cannot translate. Use a `List`.
 
 | Service | Host port | Override variable | Dev credentials |
 |---|---|---|---|
@@ -141,7 +142,7 @@ npm run build --prefix dashboard
 - The Worker has no HTTP endpoint, so its container has no health check.
 - `/health` covers PostgreSQL, Redis and RabbitMQ. It is `Degraded` (still 200) without Redis or RabbitMQ, also for a moment after startup while RabbitMQ connects.
 - `X-OmniGate-Mock-Fault` hits every mock key and therefore rests them all. To see a failover, name a key `x-429` or `x-500` next to a healthy one.
-- StackExchange.Redis stays on 2.x: 3.x pulls Microsoft.Extensions 10 packages into this net8.0 solution.
+- StackExchange.Redis stays on 2.x: 3.x pulls in Microsoft.Extensions 10 packages, while the solution's other packages are on 8.x.
 - MassTransit stays on 8.x (Apache 2.0): 9.x needs a commercial license. Its usage reporting to the vendor is switched off.
 - `RequestLog` has no foreign keys on purpose, so async log writes survive key deletion. Nothing deletes old logs yet.
 - Telemetry tests have their own containers (collection `telemetry`) because one of them stops RabbitMQ. `TelemetryPipeline` runs the API and Worker together on their own virtual host and database.
