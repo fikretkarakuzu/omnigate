@@ -1,7 +1,87 @@
 name: omnigate
 
-# Local development infrastructure. Ports bind to loopback only and the credentials are dev defaults.
+# The whole stack:          docker compose up -d --build --wait
+# Only the infrastructure,  docker compose up -d --wait postgres redis rabbitmq
+# to run the .NET projects and the dashboard from source.
+#
+# Ports bind to loopback only and the credentials are dev defaults. See .env.example for overrides.
+
+x-api: &api
+  image: omnigate-api
+  build:
+    context: .
+    dockerfile: src/OmniGate.Api/Dockerfile
+
+x-postgres-connection: &postgres-connection Host=postgres;Database=omnigate;Username=omnigate;Password=omnigate_dev
+x-rabbitmq-connection: &rabbitmq-connection amqp://omnigate:omnigate_dev@rabbitmq:5672
+
 services:
+  dashboard:
+    image: omnigate-dashboard
+    build: ./dashboard
+    ports:
+      - "127.0.0.1:${OMNIGATE_DASHBOARD_PORT:-5081}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+      start_interval: 1s
+
+  api:
+    <<: *api
+    environment:
+      ConnectionStrings__Postgres: *postgres-connection
+      ConnectionStrings__Redis: redis:6379
+      ConnectionStrings__RabbitMq: *rabbitmq-connection
+      # The defaults equal appsettings.Development.json, so both ways of running the API can share one database.
+      Admin__ApiKey: ${OMNIGATE_ADMIN_KEY:-dev-admin-key-for-local-use-only-0000}
+      Encryption__MasterKey: ${OMNIGATE_MASTER_KEY:-BmT6Q1/NRomy1QckvUhTM0DUhA3L1W8HhpQE5DN6jSc=}
+    ports:
+      - "127.0.0.1:${OMNIGATE_API_PORT:-5080}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+      start_interval: 1s
+
+  worker:
+    image: omnigate-worker
+    build:
+      context: .
+      dockerfile: src/OmniGate.Worker/Dockerfile
+    environment:
+      ConnectionStrings__Postgres: *postgres-connection
+      ConnectionStrings__RabbitMq: *rabbitmq-connection
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+
+  # Applies pending database migrations, then exits.
+  migrate:
+    <<: *api
+    command: migrate
+    environment:
+      ConnectionStrings__Postgres: *postgres-connection
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   postgres:
     image: postgres:16-alpine
     environment:

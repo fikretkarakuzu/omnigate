@@ -1,16 +1,18 @@
 # OmniGate — Progress Log
 
 ## Current Status
-- Next Phase: Phase 5
-- Completed Phases: Phase 1, Phase 2, Phase 3, Phase 4
+- Next Phase: Phase 6
+- Completed Phases: Phase 1, Phase 2, Phase 3, Phase 4, Phase 5
 
 ## Environment
 - .NET SDK 10.0.203. No .NET 9 runtime is installed, so all projects target `net8.0` (set in `Directory.Build.props`, warnings are errors).
+- Support for .NET 8 ended on 10 November 2026, so the `8.0` base images of the containers get no more security fixes. Moving to .NET 10 is open.
 - EF Core 8.0.34, Npgsql provider 8.0.11, `dotnet-ef` 8.0.28 (prints a harmless "older than runtime" notice).
 
 | Service | Host port | Override variable | Dev credentials |
 |---|---|---|---|
-| API | 5080 | `ASPNETCORE_URLS` | |
+| Dashboard | 5081 in Docker, 5173 with `npm run dev` | `OMNIGATE_DASHBOARD_PORT` | admin key `dev-admin-key-for-local-use-only-0000` |
+| API | 5080 | `OMNIGATE_API_PORT` in Docker, else `ASPNETCORE_URLS` | |
 | PostgreSQL 16 | **5433** | `OMNIGATE_POSTGRES_PORT` | `omnigate` / `omnigate_dev`, db `omnigate` |
 | Redis 7 | 6379 | `OMNIGATE_REDIS_PORT` | none |
 | RabbitMQ 3 | 5672, UI 15672 | `OMNIGATE_RABBITMQ_PORT`, `OMNIGATE_RABBITMQ_UI_PORT` | `omnigate` / `omnigate_dev` |
@@ -84,34 +86,59 @@ Redis keys: `omnigate:ratelimit:{clientKeyId}`, `omnigate:cache:{sha256}`, `omni
 | `PATCH /admin/keys/client/{id}` | `{isActive}` |
 | `PATCH /admin/keys/provider/{id}` | `{isEnabled}` |
 | `DELETE /admin/keys/{client or provider}/{id}` | past logs are kept |
+| `GET /admin/routing-rules` | `{routingRules}`, by model and then priority (added in Phase 5) |
+| `POST /admin/routing-rules` | `{model, provider, upstreamModel?, priority?, isEnabled?}`; 409 if the model already has a rule with that priority |
+| `PATCH /admin/routing-rules/{id}` | any of the same fields; an empty `upstreamModel` removes the override |
+| `DELETE /admin/routing-rules/{id}` | |
 | `GET /admin/stats?hours=24` | totals, `cacheHitRate`, `errorRate` (0 to 1), `p95LatencyMs`, and `providers[].keys[]`; up to 720 hours |
 | `GET /admin/logs?page=1&pageSize=50` | `{page, pageSize, total, items}`, newest first; filters `model`, `provider`, `providerKeyId`, `clientKeyId`, `statusCode`, `cacheHit`, `errorsOnly` |
 
 - Errors are all statuses from 400 except 499. Rates and the overall P95 cover every logged request, including cache hits and rejections; the P95 per key covers provider calls only.
 - 130 tests pass: 18 unit, the rest against real PostgreSQL, Redis and RabbitMQ. Also checked by hand with the real API and Worker on the compose stack: a request shows up in `/admin/logs` after about 20 ms.
 
+## Phase 5 — Ops Dashboard, Examples & Containers (done)
+- **Routing rules:** CRUD under `/admin/routing-rules` (table above). A provider key plus a rule, both created through the Admin API, now serve a model with the next request.
+- **Dashboard** (`dashboard/`, Vite, React 19, Tailwind 4, no other runtime dependency): Overview, Keys & Routing, Request Logs. Polls every 2 to 5 seconds; older log pages are not live.
+- **Admin key:** typed in by the operator and kept in `sessionStorage`. On localhost the sign-in page offers to fill in the development key.
+- **Single origin:** the API still sends no CORS headers. `/admin` and `/v1` are proxied by Vite in development (`OMNIGATE_API_URL`, default `http://127.0.0.1:5080`) and by nginx in Docker.
+- **Examples:** `examples/python-openai-demo` (chat, SSE, cache, 429 failover) and `examples/dotnet-demo` (chat, SSE, cache), both with the official OpenAI SDK. The .NET one is part of the solution, so `dotnet build` covers it.
+- **Containers:** multi-stage Alpine images that run as non-root. The one-shot service `migrate` (`OmniGate.Api.dll migrate`) updates the database before API and Worker start.
+- **Secrets in Docker:** `OMNIGATE_ADMIN_KEY` and `OMNIGATE_MASTER_KEY`, see `.env.example`. The defaults equal `appsettings.Development.json`, so containers and `dotnet run` can share one database.
+- 150 tests pass: 18 unit, the rest against real PostgreSQL, Redis and RabbitMQ. The dashboard has no automated tests; it was checked by hand in a browser against the full stack started from empty volumes, as were both examples.
+
 ## Commands
+Whole stack, then http://127.0.0.1:5081:
 ```
-docker compose up -d --wait
+docker compose up -d --build --wait
+docker compose run --rm api seed
+```
+From source, with only the infrastructure in Docker:
+```
+docker compose up -d --wait postgres redis rabbitmq
 dotnet ef database update -p src/OmniGate.Infrastructure -s src/OmniGate.Api
 dotnet run --project src/OmniGate.Api -- seed
 dotnet run --project src/OmniGate.Api
 dotnet run --project src/OmniGate.Worker
+npm run dev --prefix dashboard
+```
+Checks:
+```
 dotnet test > .tmp.log 2>&1
+npm run build --prefix dashboard
 ```
 
-## Handover Notes for Phase 5
-- The API sends no CORS headers. Serve the dashboard from the same origin: a Vite proxy for `/admin` to `http://127.0.0.1:5080` in development, a reverse proxy in Docker.
-- Let the operator enter the admin key in the dashboard. Built into the bundle, it would be public.
-- There is no endpoint for routing rules. A new provider key only serves models that have a rule for its provider, and `seed` only creates `mock-gpt` → Mock.
-- To show a `Cooldown` badge, add a Mock key whose name ends in `-429` (5 s) or `-500` (30 s) next to `mock-primary` and send a few requests.
-- If Redis is down, resting keys are shown as `Active`.
-- In Docker, both API and Worker need `ConnectionStrings__Postgres` and `ConnectionStrings__RabbitMq`; the API also needs `ConnectionStrings__Redis`, `Encryption__MasterKey` and `Admin__ApiKey`. Something has to apply the migrations first.
-- The Worker has no HTTP endpoint, so its container cannot use `/health`.
+## Handover Notes for Phase 6
+- `docker compose up` without service names now also starts API, Worker and dashboard. The API container takes port 5080, so stop it before `dotnet run`.
+- CI should use Node 24 like `dashboard/Dockerfile`, and needs Docker for Testcontainers.
+- For k6: `seed` issues a key with 60 requests per minute. Create one with a higher limit through `POST /admin/keys/client`, except to test the rate limit itself.
+- To show a failover, add a Mock key whose name ends in `-429` (rests 5 s) or `-500` (30 s) next to `mock-primary`.
 
 ## Standing Notes
 - `Encryption:MasterKey` is required at API startup. The key in `appsettings.Development.json` is for local use only; set `Encryption__MasterKey` elsewhere.
-- Migrations are not applied at startup; run the command above.
+- Migrations are not applied at API startup. In Docker the `migrate` service does it; otherwise run the command above.
+- The prompt cache is read before routing. After a rule is changed, disabled or deleted, cached answers for its model are still served until they expire (`PromptCache:Ttl`, 1 hour).
+- If Redis is down, resting keys are shown as `Active`.
+- The Worker has no HTTP endpoint, so its container has no health check.
 - `/health` covers PostgreSQL, Redis and RabbitMQ. It is `Degraded` (still 200) without Redis or RabbitMQ, also for a moment after startup while RabbitMQ connects.
 - `X-OmniGate-Mock-Fault` hits every mock key and therefore rests them all. To see a failover, name a key `x-429` or `x-500` next to a healthy one.
 - StackExchange.Redis stays on 2.x: 3.x pulls Microsoft.Extensions 10 packages into this net8.0 solution.

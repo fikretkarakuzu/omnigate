@@ -1,0 +1,35 @@
+# Empty for proxied paths: the API sets its own caching headers.
+map $uri $static_cache_control {
+    ~^/(admin|v1)/ "";
+    ~^/assets/     "public, max-age=31536000, immutable"; # file names contain a hash of the content
+    default        "no-cache";
+}
+
+server {
+    listen 8080;
+    server_tokens off;
+    root /usr/share/nginx/html;
+
+    # The page holds the admin key, so it runs only its own scripts and cannot be framed.
+    add_header Content-Security-Policy "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header Cache-Control $static_cache_control;
+
+    gzip on;
+    gzip_types text/css application/javascript image/svg+xml;
+
+    location ~ ^/(admin|v1)/ {
+        # A variable makes nginx resolve the name again, so it finds the API after its container was replaced.
+        resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;
+        set $api ${OMNIGATE_API_URL};
+        proxy_pass $api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        # Both as in the API: its request size limit, and a little more than its wait for a provider.
+        # SSE needs nothing here: the API switches buffering off with X-Accel-Buffering.
+        client_max_body_size 30m;
+        proxy_read_timeout 310s;
+    }
+}

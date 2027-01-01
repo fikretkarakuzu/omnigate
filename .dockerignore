@@ -1,0 +1,9 @@
+# Context of the API and Worker images. The dashboard has its own.
+*
+!Directory.Build.props
+!src
+**/bin
+**/obj
+# Development credentials do not belong in an image.
+**/appsettings.Development.json
+**/launchSettings.json

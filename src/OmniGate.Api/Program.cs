@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using OmniGate.Api;
 using OmniGate.Api.Admin;
@@ -31,6 +32,15 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
+// For deployments without the EF tools, such as the containers. Needs only the PostgreSQL connection string.
+if (args is ["migrate"])
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    await scope.ServiceProvider.GetRequiredService<OmniGateDbContext>().Database.MigrateAsync();
+    Console.WriteLine("The database is up to date.");
+    return;
+}
+
 if (args is ["seed"])
 {
     Console.WriteLine($"Model:      {MockSeeder.Model}");
@@ -56,6 +66,7 @@ app.MapHealthChecks("/health");
 app.MapOpenAiEndpoints();
 var admin = app.MapGroup("/admin");
 admin.MapKeyEndpoints();
+admin.MapRoutingRuleEndpoints();
 admin.MapStatsEndpoint();
 admin.MapLogsEndpoint();
 

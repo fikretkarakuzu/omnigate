@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using OmniGate.Application.Routing;
 using OmniGate.Domain.Entities;
 using OmniGate.Domain.Enums;
@@ -86,7 +85,7 @@ public static class KeyEndpoints
     {
         if (input.IsActive is not { } isActive)
         {
-            return Required("isActive");
+            return AdminErrors.Required("isActive");
         }
 
         var key = await db.ClientApiKeys.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
@@ -154,10 +153,9 @@ public static class KeyEndpoints
         {
             await db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateException ex)
-            when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        catch (DbUpdateException ex) when (ex.IsUniqueViolation())
         {
-            return Results.Problem("A provider key with this name already exists.", statusCode: StatusCodes.Status409Conflict);
+            return AdminErrors.Conflict("A provider key with this name already exists.");
         }
 
         return Results.Json(
@@ -169,7 +167,7 @@ public static class KeyEndpoints
     {
         if (input.IsEnabled is not { } isEnabled)
         {
-            return Required("isEnabled");
+            return AdminErrors.Required("isEnabled");
         }
 
         var key = await db.ProviderKeys.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
@@ -196,9 +194,6 @@ public static class KeyEndpoints
             errors["name"] = [$"Must be 1 to {MaxNameLength} characters without control characters."];
         }
     }
-
-    private static IResult Required(string field) =>
-        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = ["Is required."] });
 
     private sealed record NewClientKey(string? Name, int RequestsPerMinute = 60, DateTimeOffset? ExpiresAt = null);
 

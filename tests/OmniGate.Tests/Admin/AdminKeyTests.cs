@@ -25,6 +25,10 @@ public class AdminKeyTests(GatewayFixture fixture)
     [InlineData("POST", "/admin/keys/client")]
     [InlineData("POST", "/admin/keys/provider")]
     [InlineData("DELETE", "/admin/keys/client/00000000-0000-0000-0000-000000000001")]
+    [InlineData("GET", "/admin/routing-rules")]
+    [InlineData("POST", "/admin/routing-rules")]
+    [InlineData("PATCH", "/admin/routing-rules/00000000-0000-0000-0000-000000000001")]
+    [InlineData("DELETE", "/admin/routing-rules/00000000-0000-0000-0000-000000000001")]
     public async Task Everything_requires_the_admin_key(string method, string path)
     {
         await using var gateway = await GatewayHost.StartAsync(fixture);
