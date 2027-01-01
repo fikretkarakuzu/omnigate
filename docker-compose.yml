@@ -1,0 +1,55 @@
+name: omnigate
+
+# Local development infrastructure. Ports bind to loopback only and the credentials are dev defaults.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: omnigate
+      POSTGRES_USER: omnigate
+      POSTGRES_PASSWORD: omnigate_dev
+    ports:
+      - "127.0.0.1:${OMNIGATE_POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U omnigate -d omnigate"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:${OMNIGATE_REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    # Fixed hostname: RabbitMQ keys its data directory on the node name.
+    hostname: omnigate-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: omnigate
+      RABBITMQ_DEFAULT_PASS: omnigate_dev
+    ports:
+      - "127.0.0.1:${OMNIGATE_RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${OMNIGATE_RABBITMQ_UI_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  postgres-data:
+  redis-data:
+  rabbitmq-data:

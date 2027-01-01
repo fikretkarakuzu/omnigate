@@ -1,0 +1,31 @@
+# Local-only files
+.claude/settings.local.json
+run-phases.ps1
+.tmp.log
+.env
+.env.*
+!.env.example
+
+# .NET
+bin/
+obj/
+artifacts/
+TestResults/
+*.user
+*.suo
+.vs/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+.venv/
