@@ -12,7 +12,8 @@ x-api: &api
     context: .
     dockerfile: src/OmniGate.Api/Dockerfile
 
-x-postgres-connection: &postgres-connection Host=postgres;Database=omnigate;Username=omnigate;Password=omnigate_dev
+# Npgsql tries GSS (Kerberos) encryption by default and logs an error if the image lacks the library, as Alpine does.
+x-postgres-connection: &postgres-connection Host=postgres;Database=omnigate;Username=omnigate;Password=omnigate_dev;GSS Encryption Mode=Disable
 x-rabbitmq-connection: &rabbitmq-connection amqp://omnigate:omnigate_dev@rabbitmq:5672
 
 services:

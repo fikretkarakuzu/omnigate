@@ -8,9 +8,12 @@ ALL_DONE
 
 ## Environment
 - .NET SDK 10.0.203. All projects target `net10.0` (.NET 10 LTS; set in `Directory.Build.props`, warnings are errors). The containers use the `10.0-alpine` images.
-- Packages were only raised where .NET 10 requires it: `Microsoft.AspNetCore.Mvc.Testing` is on 10.0.16, because the 8.x test server cannot serve JSON on .NET 10 (`PipeWriter.UnflushedBytes`).
-- EF Core 8.0.34, Npgsql provider 8.0.11, `dotnet-ef` 8.0.28 (prints a harmless "older than runtime" notice). They run on .NET 10, but support for EF Core 8 ended with .NET 8 on 10 November 2026. Moving to EF Core 10 is open.
-- With EF Core 8, do not call `Contains` on an array inside a LINQ query: C# 14 picks the span overload, which EF Core 8 cannot translate. Use a `List`.
+- Packages are only raised where something requires it: `Microsoft.AspNetCore.Mvc.Testing` is on 10.0.16, because the 8.x test server cannot serve JSON on .NET 10 (`PipeWriter.UnflushedBytes`).
+- EF Core 10.0.16, Npgsql provider 10.0.4. No migration was needed: EF Core 8 and 10 create identical schemas, and a database created by EF Core 8 is accepted as up to date.
+- `dotnet-ef` 8.0.28 still works, with an "older than runtime" notice. To match: `dotnet tool update -g dotnet-ef --version 10.0.16`.
+- On an empty database, `migrate` logs one `fail:` entry about a missing `__EFMigrationsHistory`. EF Core 10 looks for the table before creating it; the migration succeeds.
+- Npgsql 10 tries GSS (Kerberos) encryption by default and logs an error on Alpine, which lacks the library. The connection string in `docker-compose.yml` therefore has `GSS Encryption Mode=Disable`.
+- The directly referenced `Microsoft.Extensions.*` packages are still 8.x, while EF Core 10 raises the ones it needs to 10.0.16. The Worker therefore runs Hosting 8.x on 10.x abstractions. The tests do not cover this mix, because the test project resolves Hosting 10.x; it was checked with the Worker's container image.
 
 | Service | Host port | Override variable | Dev credentials |
 |---|---|---|---|
@@ -151,7 +154,7 @@ docker compose run --rm k6
 - The Worker has no HTTP endpoint, so its container has no health check.
 - `/health` covers PostgreSQL, Redis and RabbitMQ. It is `Degraded` (still 200) without Redis or RabbitMQ, also for a moment after startup while RabbitMQ connects.
 - `X-OmniGate-Mock-Fault` hits every mock key and therefore rests them all. To see a failover, name a key `x-429` or `x-500` next to a healthy one.
-- StackExchange.Redis stays on 2.x: 3.x pulls in Microsoft.Extensions 10 packages, while the solution's other packages are on 8.x.
+- StackExchange.Redis is still on 2.x. The reason was that 3.x pulls in Microsoft.Extensions 10 packages; EF Core 10 now does so too, so 3.x can be tried.
 - MassTransit stays on 8.x (Apache 2.0): 9.x needs a commercial license. Its usage reporting to the vendor is switched off.
 - `RequestLog` has no foreign keys on purpose, so async log writes survive key deletion. Nothing deletes old logs yet.
 - Telemetry tests have their own containers (collection `telemetry`) because one of them stops RabbitMQ. `TelemetryPipeline` runs the API and Worker together on their own virtual host and database.
